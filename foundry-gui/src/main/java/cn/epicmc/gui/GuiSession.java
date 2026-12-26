@@ -1,14 +1,19 @@
 package cn.epicmc.gui;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * GUI 会话管理类
@@ -22,6 +27,12 @@ public class GuiSession {
      * 会话 ID
      */
     private final UUID sessionId;
+    @Getter(AccessLevel.NONE)
+    private final Player player;
+    @Getter(AccessLevel.NONE)
+    private final GuiManager manager;
+
+    Player player() { return player; }
 
     /**
      * 玩家 UUID
@@ -37,6 +48,13 @@ public class GuiSession {
      * 当前打开的 Inventory
      */
     private volatile Inventory currentInventory;
+
+    // Player-region only. A queued click belongs to the page that was displayed.
+    @Getter(AccessLevel.PACKAGE)
+    @Setter(AccessLevel.NONE)
+    private long revision;
+
+    void rendered() { revision++; }
 
     /**
      * 表单结果
@@ -64,6 +82,8 @@ public class GuiSession {
      * @param form 表单
      */
     public GuiSession(Player player, GuiForm form) {
+        this.player = player;
+        this.manager = GuiManager.getInstance();
         this.sessionId = UUID.randomUUID();
         this.playerUuid = player.getUniqueId();
         this.form = form;
@@ -125,24 +145,34 @@ public class GuiSession {
      * 关闭会话
      */
     public void close() {
-        this.active = false;
-        if (currentInventory != null) {
-            Player player = Bukkit.getPlayer(playerUuid);
-            if (player != null && player.getOpenInventory().getTopInventory().equals(currentInventory)) {
-                player.closeInventory();
-            }
-        }
+        manager.close(this);
     }
 
-    /**
-     * 刷新当前 GUI
-     */
+    boolean isViewing() {
+        GuiManager.requireOwner(player);
+        return currentInventory != null && player.getOpenInventory().getTopInventory().equals(currentInventory);
+    }
+
+    void onPlayer(Runnable action) {
+        if (!manager.current(this)) return;
+        if (Bukkit.isOwnedByCurrentRegion(player)) action.run();
+        else manager.later(this, ignored -> action.run());
+    }
+
+    /** Safe to request from another region. */
     public void refresh() {
-        if (currentInventory != null && active) {
-            Player player = Bukkit.getPlayer(playerUuid);
-            if (player != null) {
-                form.render(player, this);
-            }
-        }
+        onPlayer(() -> {
+            if (isViewing()) form.render(player, this);
+        });
+    }
+
+    /** Run against a placed device, then deliver an immutable result on this player's region. */
+    public <T> void interact(Location location, UUID expectedId, Function<Location, T> action,
+                             Consumer<Optional<T>> reply) {
+        DeviceInteraction.LIVE.dispatch(location, expectedId, () -> manager.current(this),
+                (target, task) -> Bukkit.getRegionScheduler().execute(manager.getPlugin(), target, task),
+                task -> manager.later(this, ignored -> {
+                    if (isViewing()) task.run();
+                }), action, reply);
     }
 }

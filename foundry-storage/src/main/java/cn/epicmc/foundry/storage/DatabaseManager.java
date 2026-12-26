@@ -23,6 +23,8 @@ public final class DatabaseManager implements AutoCloseable {
 
     private final Map<ChunkKey, Map<Position, Row>> index = new HashMap<>();
     private final Map<Position, Optional<Row>> pending = new HashMap<>();
+    private final Map<UUID, String> transfers = new HashMap<>();
+    private final Map<UUID, Optional<String>> changes = new HashMap<>();
     private final Connection connection;
     private final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor(
         Thread.ofPlatform().daemon().name("Foundry-SQLite").factory());
@@ -51,6 +53,10 @@ public final class DatabaseManager implements AutoCloseable {
                     index.computeIfAbsent(p.chunk(), k -> new HashMap<>()).put(p,
                         new Row(p, UUID.fromString(rs.getString(5)), rs.getString(6), rs.getString(7), rs.getString(8)));
                 }
+            }
+            sql.execute("CREATE TABLE IF NOT EXISTS transfers_v1 (id TEXT PRIMARY KEY, payload TEXT NOT NULL)");
+            try (ResultSet rs = sql.executeQuery("SELECT id,payload FROM transfers_v1")) {
+                while (rs.next()) transfers.put(UUID.fromString(rs.getString(1)), rs.getString(2));
             }
             connection.setAutoCommit(false);
         } catch (SQLException | RuntimeException e) {
@@ -88,11 +94,24 @@ public final class DatabaseManager implements AutoCloseable {
     }
 
     // Never hold the index lock during disk I/O. A newer change wins on retry.
+    public synchronized Map<UUID, String> transfers() { return Map.copyOf(transfers); }
+
+    /** Publish both sides of one regional mutation to the same SQLite batch. */
+    public synchronized void settle(Row machine, UUID request, String outstanding) {
+        put(machine);
+        if (outstanding == null) transfers.remove(request);
+        else transfers.put(request, outstanding);
+        changes.put(request, Optional.ofNullable(outstanding));
+    }
+
     void flush() throws SQLException {
         synchronized (connection) {
+            Map<UUID, Optional<String>> ledger;
             Map<Position, Optional<Row>> batch;
             synchronized (this) {
-                if (pending.isEmpty()) return;
+                if (pending.isEmpty() && changes.isEmpty()) return;
+                ledger = new HashMap<>(changes);
+                changes.clear();
                 batch = new HashMap<>(pending);
                 pending.clear();
             }
@@ -118,9 +137,24 @@ public final class DatabaseManager implements AutoCloseable {
                 }
                 save.executeBatch();
                 remove.executeBatch();
+                if (!ledger.isEmpty()) {
+                    try (var upsert = connection.prepareStatement("INSERT OR REPLACE INTO transfers_v1 VALUES(?,?)");
+                         var delete = connection.prepareStatement("DELETE FROM transfers_v1 WHERE id=?")) {
+                        for (var entry : ledger.entrySet()) {
+                            String payload = entry.getValue().orElse(null);
+                            var statement = payload == null ? delete : upsert;
+                            statement.setString(1, entry.getKey().toString());
+                            if (payload != null) statement.setString(2, payload);
+                            statement.addBatch();
+                        }
+                        upsert.executeBatch();
+                        delete.executeBatch();
+                    }
+                }
                 connection.commit();
             } catch (SQLException e) {
                 synchronized (this) {
+                    ledger.forEach(changes::putIfAbsent);
                     batch.forEach(pending::putIfAbsent);
                 }
                 connection.rollback();

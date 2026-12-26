@@ -58,14 +58,13 @@ public class SimpleNetworkNode implements NetworkNode {
         return Set.copyOf(connections);
     }
 
+    // Async topology workers must never query the world. Invalidate on detach/unload.
+    private volatile boolean valid = true;
+
+    public void invalidate() { valid = false; }
+
     @Override
-    public boolean isValid() {
-        return location.getWorld() != null &&
-               location.getWorld().isChunkLoaded(
-                   location.getBlockX() >> 4,
-                   location.getBlockZ() >> 4
-               );
-    }
+    public boolean isValid() { return valid; }
 
     @Override
     public boolean canReceive() {

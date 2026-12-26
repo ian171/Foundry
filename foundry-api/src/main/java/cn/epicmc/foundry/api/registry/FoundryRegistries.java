@@ -1,8 +1,11 @@
 package cn.epicmc.foundry.api.registry;
 
 import cn.epicmc.foundry.api.block.BlockDefinition;
+import cn.epicmc.foundry.api.fluid.FluidDefinition;
 import cn.epicmc.foundry.api.recipe.Recipe;
 import cn.epicmc.foundry.api.item.ItemDefinition;
+import cn.epicmc.foundry.api.thermal.Fuel;
+import cn.epicmc.foundry.api.thermal.HeatUnit;
 import cn.epicmc.foundry.api.util.EnergyUnit;
 import cn.epicmc.foundry.api.util.FluidUnit;
 import cn.epicmc.foundry.api.util.PressureUnit;
@@ -99,11 +102,21 @@ public final class FoundryRegistries {
     public static final RegistryKey<ItemDefinition> ITEMS =
         RegistryKey.of("foundry", "item", ItemDefinition.class);
 
+    /** Heat units are separate from temperature and electrical energy. */
+    public static final RegistryKey<HeatUnit> HEAT_UNITS =
+        RegistryKey.of("foundry", "heat_unit", HeatUnit.class);
+
+    /** Keys are custom item IDs or vanilla material keys. Only registered fuels may burn. */
+    public static final RegistryKey<Fuel> FUELS = RegistryKey.of("foundry", "fuel", Fuel.class);
+
     public static final RegistryKey<Recipe> RECIPES = RegistryKey.of("foundry", "recipe", Recipe.class);
+
+    /** Dynamic fluid metadata. The registry key is the fluid's persistent identity. */
+    public static final RegistryKey<FluidDefinition> FLUIDS =
+        RegistryKey.of("foundry", "fluid", FluidDefinition.class);
 
     // TODO: Add more registry keys as needed:
     // - MACHINE_DEFINITIONS
-    // - FLUID_TYPES
     // - RECIPE_TYPES
     // - CAPABILITY_TYPES
     // - NETWORK_TYPES

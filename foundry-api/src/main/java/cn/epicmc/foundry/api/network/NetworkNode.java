@@ -53,7 +53,8 @@ public interface NetworkNode {
     Set<UUID> getConnections();
 
     /**
-     * Check if this node is currently valid and loaded.
+     * Check the cached lifecycle flag. Async workers must not query the world here.
+     * Owners must invalidate or unregister their nodes on the corresponding events.
      * <p>
      * A node becomes invalid when:
      * <ul>

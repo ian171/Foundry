@@ -3,6 +3,7 @@ package cn.epicmc.gui;
 import cn.epicmc.gui.elements.ListElement;
 import cn.epicmc.gui.elements.MultiSelectElement;
 import cn.epicmc.gui.elements.SliderElement;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import net.kyori.adventure.text.Component;
@@ -17,6 +18,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -31,6 +34,14 @@ public abstract class GuiForm {
      * 表单 ID
      */
     private final String formId;
+
+    @Getter(AccessLevel.NONE)
+    private final AtomicReference<UUID> owner = new AtomicReference<>();
+
+    /** Mutable elements and callbacks must never be shared across player regions. */
+    void bind(Player player) {
+        GuiManager.bind(owner, player.getUniqueId());
+    }
 
     /**
      * 表单标题
@@ -119,6 +130,8 @@ public abstract class GuiForm {
      * @param session 会话
      */
     public void render(Player player, GuiSession session) {
+        GuiManager.requireOwner(player);
+        if (session.getForm() != this || player != session.player() || !GuiManager.getInstance().current(session)) return;
         // 创建 Inventory
         Inventory inventory = Bukkit.createInventory(null, size * 9, Component.text(title));
 
@@ -155,12 +168,18 @@ public abstract class GuiForm {
             }
         }
 
-        // 更新会话
+        GuiManager manager = GuiManager.getInstance();
+        if (!manager.current(session)) return;
+        session.rendered();
+        Inventory previous = session.getCurrentInventory();
+        if (previous != null && previous.getSize() == inventory.getSize()) {
+            previous.setContents(inventory.getContents());
+            return;
+        }
+        if (previous != null) manager.unregisterInventory(previous);
         session.setCurrentInventory(inventory);
-        GuiManager.getInstance().registerInventory(inventory, session);
-
-        // 打开 GUI
-        player.openInventory(inventory);
+        manager.registerInventory(inventory, session);
+        if (player.openInventory(inventory) == null || !session.isViewing()) manager.discard(session);
     }
 
     /**
@@ -171,7 +190,10 @@ public abstract class GuiForm {
      * @param clickType 点击类型
      */
     public void handleClick(Player player, GuiSession session, int slot, ClickType clickType) {
+        GuiManager.requireOwner(player);
+        if (session.getForm() != this || player != session.player() || !GuiManager.getInstance().current(session)) return;
         for (GuiElement element : elements) {
+            if (!element.isVisible(player) || !element.isEnabled(player)) continue;
             // 全屏列表元素处理所有槽位点击
             if (element instanceof ListElement<?> list) {
                 list.handleInventoryClick(player, session, slot);
@@ -195,7 +217,7 @@ public abstract class GuiForm {
                 }
                 continue;
             }
-            if (element.getSlot() == slot && element.isEnabled(player)) {
+            if (element.getSlot() == slot) {
                 element.onClick(player, session, clickType);
                 return;
             }
@@ -207,6 +229,10 @@ public abstract class GuiForm {
      * @param session 会话
      */
     public void submit(GuiSession session) {
+        if (session.getForm() == this) session.onPlayer(() -> submitOnPlayer(session));
+    }
+
+    private void submitOnPlayer(GuiSession session) {
         // 收集所有元素的值
         FormResult result = session.getResult();
         for (GuiElement element : elements) {
@@ -219,36 +245,23 @@ public abstract class GuiForm {
         // 标记为已提交
         result.markSubmitted();
 
-        // 调用提交回调
-        if (onSubmit != null) {
-            onSubmit.accept(result);
-        }
-
-        // 关闭会话
-        Player player = Bukkit.getPlayer(session.getPlayerUuid());
-        if (player != null) {
-            GuiManager.getInstance().closeSession(player);
-        }
+        session.close();
+        if (onSubmit != null) onSubmit.accept(result);
     }
 
-    /**
-     * 取消表单
-     * @param session 会话
-     */
     public void cancel(GuiSession session) {
+        if (session.getForm() != this) return;
+        session.onPlayer(() -> {
+            session.close();
+            notifyCancelled(session);
+        });
+    }
+
+    void notifyCancelled(GuiSession session) {
         FormResult result = session.getResult();
+        if (result.isSubmitted() || result.isCancelled()) return;
         result.markCancelled();
-
-        // 调用取消回调
-        if (onCancel != null) {
-            onCancel.accept(result);
-        }
-
-        // 关闭会话
-        Player player = Bukkit.getPlayer(session.getPlayerUuid());
-        if (player != null) {
-            GuiManager.getInstance().closeSession(player);
-        }
+        if (onCancel != null) onCancel.accept(result);
     }
 
     /**

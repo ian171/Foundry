@@ -141,6 +141,23 @@ class BlockEventTest {
             assertFalse(blocks.hasBlock(location));
             assertTrue(db.chunks().isEmpty());
 
+            // A definition registered after startup must restore already loaded chunks.
+            blocks.registerBlock(restored);
+            blocks.unload(uid, 0, 0);
+            var definitions = registries.getMutableRegistry(FoundryRegistries.BLOCKS);
+            definitions.unregister(definition.getId());
+            registries.onBlocksChanged(() -> chunks.retryMissing(stub(Plugin.class, name -> server)));
+            chunks.restore(world, 0, 0);
+            assertFalse(blocks.hasBlock(location));
+            assertFalse(db.chunks().isEmpty());
+            definitions.register(definition.getId(), definition);
+            definitions.replace(definition.getId(), definition);
+            assertEquals(2, deferred.size());
+            assertFalse(blocks.hasBlock(location));
+            deferred.getLast().run();
+            assertEquals(instance.getUniqueId(), blocks.getBlock(location).orElseThrow().getUniqueId());
+            events.finishBreak(breaking);
+
             // A physical break can precede the scheduled startup restore.
             blocks.registerBlock(restored);
             blocks.unload(uid, 0, 0);

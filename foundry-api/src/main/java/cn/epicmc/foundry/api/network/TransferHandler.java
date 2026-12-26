@@ -27,7 +27,7 @@ public interface TransferHandler<T> {
     /**
      * Execute a transfer request.
      * <p>
-     * This runs asynchronously on a virtual thread and returns a future.
+     * Returns a future. World-bound operations run on the corresponding owning regions.
      * Implementations should:
      * <ol>
      *   <li>Validate the request</li>

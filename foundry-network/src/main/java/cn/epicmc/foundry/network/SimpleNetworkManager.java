@@ -147,56 +147,60 @@ public class SimpleNetworkManager implements NetworkManager {
         return CompletableFuture.runAsync(() -> {
             topologyLock.writeLock().lock();
             try {
-                NetworkNode node = nodes.remove(nodeId);
-                if (node == null) {
-                    logger.warning("Attempted to unregister unknown node: " + nodeId);
-                    return;
-                }
-
-                locationToNode.remove(node.getLocation());
-
-                logger.fine("Unregistering node " + nodeId);
-
-                // Find the network this node belongs to
-                UUID networkId = nodeToNetwork.remove(nodeId);
-                if (networkId == null) {
-                    return;
-                }
-
-                SimpleNetwork network = networks.get(networkId);
-                if (network == null) {
-                    return;
-                }
-
-                // Disconnect from all neighbors
-                if (node instanceof SimpleNetworkNode simpleNode) {
-                    for (UUID neighborId : node.getConnections()) {
-                        NetworkNode neighbor = nodes.get(neighborId);
-                        if (neighbor instanceof SimpleNetworkNode simpleNeighbor) {
-                            simpleNeighbor.removeConnection(nodeId);
-                        }
-                    }
-                    simpleNode.clearConnections();
-                }
-
-                // Remove from network
-                network.removeNode(nodeId);
-
-                // Check if network split into multiple networks
-                if (network.getNodeCount() > 0) {
-                    checkNetworkSplit(network);
-                } else {
-                    // Network is now empty, remove it
-                    networks.remove(networkId);
-                    logger.info("Removed empty network " + networkId);
-                }
-
-                logger.info("Unregistered node " + nodeId + " from network " + networkId);
-
+                unregisterLocked(nodeId);
             } finally {
                 topologyLock.writeLock().unlock();
             }
         }, VirtualThreadExecutor.getInstance());
+    }
+
+    /** Called with the topology write lock held. Never wait for a second lock owner. */
+    private void unregisterLocked(UUID nodeId) {
+        NetworkNode node = nodes.remove(nodeId);
+        if (node == null) {
+            logger.warning("Attempted to unregister unknown node: " + nodeId);
+            return;
+        }
+
+        locationToNode.remove(node.getLocation());
+
+        logger.fine("Unregistering node " + nodeId);
+
+        // Find the network this node belongs to
+        UUID networkId = nodeToNetwork.remove(nodeId);
+        if (networkId == null) {
+            return;
+        }
+
+        SimpleNetwork network = networks.get(networkId);
+        if (network == null) {
+            return;
+        }
+
+        // Disconnect from all neighbors
+        if (node instanceof SimpleNetworkNode simpleNode) {
+            for (UUID neighborId : node.getConnections()) {
+                NetworkNode neighbor = nodes.get(neighborId);
+                if (neighbor instanceof SimpleNetworkNode simpleNeighbor) {
+                    simpleNeighbor.removeConnection(nodeId);
+                }
+            }
+            simpleNode.clearConnections();
+        }
+
+        // Remove from network
+        network.removeNode(nodeId);
+
+        // Check if network split into multiple networks
+        if (network.getNodeCount() > 0) {
+            checkNetworkSplit(network);
+        } else {
+            // Network is now empty, remove it
+            networks.remove(networkId);
+            logger.info("Removed empty network " + networkId);
+        }
+
+        logger.info("Unregistered node " + nodeId + " from network " + networkId);
     }
 
     @Override
@@ -286,7 +290,7 @@ public class SimpleNetworkManager implements NetworkManager {
                     .toList();
 
                 for (UUID nodeId : invalidNodes) {
-                    unregisterNode(nodeId).join();
+                    unregisterLocked(nodeId);
                     removedNodes++;
                 }
 

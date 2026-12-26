@@ -5,6 +5,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
@@ -15,84 +16,49 @@ import org.bukkit.inventory.Inventory;
  */
 public class GuiListener implements Listener {
 
-    /**
-     * 处理 Inventory 点击事件
-     */
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) {
-            return;
-        }
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        GuiManager manager = GuiManager.getInstance();
+        Inventory top = event.getView().getTopInventory();
+        GuiSession session = manager.getSessionByInventory(top);
+        if (session == null) return;
 
-        Player player = (Player) event.getWhoClicked();
-        Inventory clickedInventory = event.getClickedInventory();
-
-        if (clickedInventory == null) {
-            return;
-        }
-
-        // 检查是否是 GUI 会话的 Inventory
-        GuiSession session = GuiManager.getInstance().getSessionByInventory(clickedInventory);
-        if (session == null) {
-            return;
-        }
-
-        // 取消事件（防止物品被拿走）
+        // Also block shift transfers from the bottom inventory.
+        boolean cancelled = event.isCancelled();
         event.setCancelled(true);
+        int slot = event.getRawSlot();
+        if (cancelled || player != session.player() || slot < 0 || slot >= top.getSize()) return;
+        var click = event.getClick();
+        long revision = session.getRevision();
+        // A button can replace or close a view. Wait until Bukkit finishes the click.
+        manager.later(session, owner -> {
+            if (session.getRevision() == revision && session.isViewing()) {
+                session.getForm().handleClick(owner, session, slot, click);
+            }
+        });
+    }
 
-        // 获取点击的槽位
-        int slot = event.getSlot();
-        if (slot < 0) {
-            return;
-        }
-
-        // 委托给表单处理
-        GuiForm form = session.getForm();
-        if (form != null) {
-            form.handleClick(player, session, slot, event.getClick());
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (GuiManager.getInstance().getSessionByInventory(event.getView().getTopInventory()) != null) {
+            event.setCancelled(true);
         }
     }
 
-    /**
-     * 处理 Inventory 关闭事件
-     */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onInventoryClose(InventoryCloseEvent event) {
-        if (!(event.getPlayer() instanceof Player)) {
-            return;
+        GuiManager manager = GuiManager.getInstance();
+        GuiSession session = manager.getSessionByInventory(event.getInventory());
+        if (session != null && event.getPlayer() == session.player() && manager.discard(session)) {
+            session.getForm().notifyCancelled(session);
         }
-
-        Player player = (Player) event.getPlayer();
-        Inventory inventory = event.getInventory();
-
-        // 检查是否是 GUI 会话的 Inventory
-        GuiSession session = GuiManager.getInstance().getSessionByInventory(inventory);
-        if (session == null) {
-            return;
-        }
-
-        // 检查会话是否仍然活跃
-        GuiSession activeSession = GuiManager.getInstance().getSession(player);
-        if (activeSession != null && activeSession.equals(session)) {
-            // 如果表单未提交也未取消，则视为取消
-            FormResult result = session.getResult();
-            if (!result.isSubmitted() && !result.isCancelled()) {
-                session.getForm().cancel(session);
-            }
-        }
-
-        // 清理 Inventory 映射
-        GuiManager.getInstance().unregisterInventory(inventory);
     }
 
-    /**
-     * 处理玩家退出事件
-     */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
-
-        // 清理玩家的会话
-        GuiManager.getInstance().closeSession(player);
+        GuiManager manager = GuiManager.getInstance();
+        GuiSession session = manager.getSession(event.getPlayer());
+        if (session != null && session.player() == event.getPlayer()) manager.discard(session);
     }
 }

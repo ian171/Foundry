@@ -68,7 +68,10 @@ public enum UnitCategory {
      * <p>
      * Use this for units that don't fit into standard categories.
      */
-    CUSTOM("Custom");
+    CUSTOM("Custom"),
+
+    /** Stored heat, independent of temperature and electrical energy. */
+    HEAT("Heat");
 
     private final String displayName;
 

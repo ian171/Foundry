@@ -1,6 +1,12 @@
 package cn.epicmc.foundry.core.block;
 
+import cn.epicmc.foundry.api.block.BlockDefinition;
 import cn.epicmc.foundry.api.block.BlockInstance;
+import cn.epicmc.foundry.api.machine.MachineDefinition;
+import cn.epicmc.foundry.api.network.FluidNetwork;
+import cn.epicmc.foundry.api.network.PipeDefinition;
+import cn.epicmc.foundry.machine.ProcessingMachine;
+import cn.epicmc.foundry.network.PipeRoutes;
 import cn.epicmc.foundry.storage.DatabaseManager;
 import cn.epicmc.foundry.storage.DatabaseManager.ChunkKey;
 import cn.epicmc.foundry.storage.DatabaseManager.Position;
@@ -9,7 +15,10 @@ import org.bukkit.Location;
 import org.bukkit.plugin.Plugin;
 import cn.epicmc.foundry.api.recipe.Recipe;
 import cn.epicmc.foundry.api.registry.Registry;
-import cn.epicmc.foundry.machine.ProcessingMachine;
+import cn.epicmc.foundry.api.machine.MachineRuntime;
+import cn.epicmc.foundry.api.block.BlockDefinition;
+import cn.epicmc.foundry.api.mechanical.MechanicalDefinition;
+import cn.epicmc.foundry.api.mechanical.MechanicalPort;
 
 import java.util.*;
 
@@ -20,6 +29,20 @@ public class BlockManager {
     private final DatabaseManager store;
     private final MachineScheduler scheduler;
 
+    private final MechanicalGrid grid = new MechanicalGrid();
+    private Registry<BlockDefinition> definitions;
+
+    public synchronized void enableMechanics(Registry<BlockDefinition> definitions) {
+        if (this.definitions != null || !instances.isEmpty()) throw new IllegalStateException("Already started");
+        this.definitions = Objects.requireNonNull(definitions);
+    }
+
+    public void advanceMechanics() { grid.advance(); }
+
+    public Optional<MechanicalPort> mechanicalPort(Location at) {
+        return Optional.ofNullable(grid.get(position(at)));
+    }
+
     public BlockManager() {
         this(null);
     }
@@ -29,18 +52,57 @@ public class BlockManager {
     }
 
     public BlockManager(DatabaseManager store, Plugin plugin, Registry<Recipe> recipes) {
-        this.store = store;
-        scheduler = plugin == null ? null : new MachineScheduler(plugin, recipes, this::checkpoint);
+        this(store, plugin, recipes, null);
     }
 
-    private synchronized void checkpoint(ProcessingMachine machine) {
-        if (instances.get(machine.getUniqueId()) == machine) save(position(machine.getLocation()), machine);
+    public BlockManager(DatabaseManager store, Plugin plugin, Registry<Recipe> recipes,
+                        Registry<BlockDefinition> definitions) {
+        this.store = store;
+        scheduler = plugin == null ? null : new MachineScheduler(plugin, recipes, definitions, this::checkpoint);
+    }
+
+    private FluidTransfers transfers;
+    private Registry<cn.epicmc.foundry.api.block.BlockDefinition> networkDefinitions;
+
+    public FluidNetwork enableTransfers(Plugin plugin, Registry<cn.epicmc.foundry.api.block.BlockDefinition> definitions) {
+        if (transfers != null || !instances.isEmpty()) throw new IllegalStateException("Already started");
+        networkDefinitions = definitions;
+        var server = plugin.getServer();
+        transfers = new FluidTransfers(store, (pos, task) -> {
+            var world = Objects.requireNonNull(server.getWorld(pos.world()), "World unloaded");
+            server.getRegionScheduler().execute(plugin, world, pos.x() >> 4, pos.z() >> 4, task);
+        }, this::getBlock);
+        return transfers;
+    }
+
+    private PipeRoutes.Node prepare(Position p, BlockInstance instance) {
+        if (transfers == null) return null;
+        var def = networkDefinitions.get(instance.getDefinitionId()).orElse(null);
+        var at = new PipeRoutes.Pos(p.world(), p.x(), p.y(), p.z());
+        if (def instanceof PipeDefinition pipe) {
+            var part = Objects.requireNonNull(pipe.pipe(instance));
+            return new PipeRoutes.Node(instance.getUniqueId(), at, part.powered(false), null);
+        }
+        if (!(instance instanceof MachineRuntime)) return null;
+        var layout = def instanceof MachineDefinition machine ? machine.ports() : null;
+        if (instance instanceof ProcessingMachine processor) processor.configurePorts(layout);
+        return new PipeRoutes.Node(instance.getUniqueId(), at, null, layout == null ? null : layout.fluid());
+    }
+
+    private void checkpoint(MachineRuntime machine) {
+        if (transfers != null && getBlock(machine.getUniqueId()).orElse(null) == machine)
+            transfers.recover(machine);
+        synchronized (this) {
+            if (instances.get(machine.getUniqueId()) == machine) save(position(machine.getLocation()), machine);
+        }
     }
 
     private void detach(Position p, BlockInstance instance) {
-        if (scheduler != null && instance instanceof ProcessingMachine machine) {
+        grid.remove(p);
+        if (scheduler != null && instance instanceof MachineRuntime machine) {
             scheduler.remove(p.chunk(), machine);
         }
+        if (transfers != null) transfers.routes.remove(instance.getUniqueId());
         instances.remove(instance.getUniqueId());
     }
 
@@ -55,19 +117,27 @@ public class BlockManager {
         if (existing != null && existing != instance) {
             throw new IllegalArgumentException("Duplicate block UUID " + id);
         }
+        var definition = definitions == null ? null : definitions.get(instance.getDefinitionId()).orElse(null);
+        var part = definition instanceof MechanicalDefinition mechanical
+            ? Objects.requireNonNull(mechanical.mechanicalPart(instance)) : null;
+        if (instance instanceof MachineRuntime runtime && runtime.interval() < 1)
+            throw new IllegalArgumentException("Invalid machine interval");
+        var node = prepare(p, instance);
         save(p, instance);
         BlockInstance previous = chunks.computeIfAbsent(p.chunk(), k -> new HashMap<>()).put(p, instance);
         if (previous != null) detach(p, previous);
-        if (scheduler != null && instance instanceof ProcessingMachine machine) {
-            scheduler.add(p.chunk(), machine);
+        var drive = part == null ? null : grid.attach(p, part);
+        if (scheduler != null && instance instanceof MachineRuntime machine) {
+            scheduler.add(p.chunk(), machine, drive);
         }
         instances.put(id, instance);
+        if (node != null) transfers.routes.add(node);
     }
 
     private void save(Position p, BlockInstance instance) {
         if (store != null) {
             store.put(new Row(p, instance.getUniqueId(), instance.getDefinitionId().toString(),
-                instance.getState().name(), instance instanceof ProcessingMachine machine ? machine.snapshot() : ""));
+                instance.getState().name(), instance instanceof MachineRuntime machine ? machine.snapshot() : ""));
         }
     }
 
@@ -132,7 +202,12 @@ public class BlockManager {
         return instances.size();
     }
 
-    public synchronized void clear() {
+    public void clear() {
+        if (transfers != null) transfers.close();
+        clearBlocks();
+    }
+
+    private synchronized void clearBlocks() {
         for (var key : List.copyOf(chunks.keySet())) unload(key.world(), key.x(), key.z());
         chunks.clear();
         instances.clear();

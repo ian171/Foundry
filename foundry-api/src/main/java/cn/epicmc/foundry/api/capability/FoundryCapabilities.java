@@ -3,6 +3,8 @@ package cn.epicmc.foundry.api.capability;
 import cn.epicmc.foundry.api.energy.EnergyHandler;
 import cn.epicmc.foundry.api.fluid.FluidHandler;
 import cn.epicmc.foundry.api.machine.Machine;
+import cn.epicmc.foundry.api.thermal.HeatBuffer;
+import cn.epicmc.foundry.api.thermal.Radiator;
 
 /**
  * Standard capability keys for the Foundry framework.
@@ -28,6 +30,10 @@ public final class FoundryCapabilities {
         throw new UnsupportedOperationException("Utility class");
     }
 
+    public static final CapabilityKey<HeatBuffer> HEAT =
+        CapabilityKey.of("foundry", "heat", HeatBuffer.class);
+    public static final CapabilityKey<Radiator> RADIATOR =
+        CapabilityKey.of("foundry", "radiator", Radiator.class);
     public static final CapabilityKey<EnergyHandler> ENERGY =
         CapabilityKey.of("foundry", "energy", EnergyHandler.class);
     public static final CapabilityKey<FluidHandler> FLUID =

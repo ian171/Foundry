@@ -8,15 +8,18 @@ APIs directly. Folia support is experimental and needs live server testing.
 
 | Area | Current implementation |
 | --- | --- |
-| Registries | Static unit registries, dynamic item and block registries, lifecycle and annotation scanning |
+| Registries | Static unit registries, dynamic item, block and fluid registries, lifecycle and annotation scanning |
 | Custom blocks | Item ID lookup, placement factories, interaction hooks, break and explosion handling |
 | Storage | SQLite snapshots of block identity, world coordinates, definition and operational state |
 | API and utilities | Capability contracts, standard units, capacity helpers, immutable fluid stacks |
-| Energy and fluids | Bounded EU storage, single-fluid tanks in mB, simulated and partial transfers |
+| Energy and fluids | Bounded EU storage, single-fluid tanks, [mixtures and shared solid/fluid volume](documentary/FLUIDS.md) |
 | Machines | Region-local scheduling by chunk and interval, item and tank buffers, persisted progress |
+| [Mechanical power](documentary/MECHANICAL.md) | Wind samples, hand cranks, sided shafts and overload protection for machines |
 | Recipes | Dynamic registry, multi-item batches, optional fluid input and output, per-step energy cost |
+| [Thermal API](documentary/THERMAL.md) | Opt-in heat buffers, registered fuels, processing thresholds and region-local water cooling |
 | GUI and network | Initial form, session, node and network implementations |
 
+Addons can request [pumped fluid transfers through directional ports](documentary/PIPES.md).
 Automatic pipe transport, entity support and independent platform adapters are
 still under development. The design documents describe some planned features.
 
@@ -44,20 +47,28 @@ returns the empty bucket. After 10 steps of 5 ticks each, right-click with
 an empty main hand to collect 9 iron nuggets. One batch costs 100 EU and
 250 mB of water. Breaking the demo block deletes its contents. Use a test world.
 
+## Reloading addon content
+
+Change `nuggets` (1–64) or `energy-per-step` (0–4000) in
+`plugins/FoundryWasher/config.yml`, then run `/foundrywasher reload` with the
+existing demo permission. Invalid YAML or out-of-range values leave the active
+recipe unchanged. Try changing the yield mid-batch: the reserved batch keeps
+its output and cost, the next one uses the new values.
+
+See [registry reloads and migration](documentary/PROCESSING.md#registry-reloads) for the API.
+
 ## Processing API
 
 See [the example addon](examples/example-machine/src/main/java/cn/epicmc/example/WasherPlugin.java).
 Implement `MachineDefinition` on the block and provide a `MachineSpec` with
 EU capacity, mB per tank, items per buffer and ticks per step. This opts into
 the standard processor and supersedes the custom block factory. Register
-`Recipe` values under their own IDs in `FoundryRegistries.RECIPES`. Use a
-new recipe ID if changing a recipe while old batches may be saved.
+`Recipe` values under their own IDs in `FoundryRegistries.RECIPES`. Keep recipe IDs stable for compatible updates so paused machines can resume.
 
 On the owning region, `FoundryAPI.getMachine(location)` returns a loaded
 machine. Energy and fluids are also available via `FoundryCapabilities`.
 Amounts are integers. Pass `true` to simulate. Tank 0 accepts input and tank 1
-supplies output. The two item buffers track material counts without custom
-metadata. Addons must validate item metadata before consuming real stacks.
+supplies output. Use the exact item methods for stacks with metadata. Material-only methods access plain items.
 Before processing begins, `withdrawInput` and `drainInput` recover unwanted feed.
 
 Matching uses the lowest lexicographic recipe ID for the target definition.

@@ -3,6 +3,7 @@ package cn.epicmc.foundry.common.unit;
 import cn.epicmc.foundry.api.registry.FoundryRegistries;
 import cn.epicmc.foundry.api.registry.MutableRegistry;
 import cn.epicmc.foundry.api.registry.RegistryManager;
+import cn.epicmc.foundry.api.thermal.HeatUnit;
 
 /**
  * Utility class for registering standard Foundry units.
@@ -19,6 +20,8 @@ public final class StandardUnitsRegistration {
      * @param registryManager The registry manager
      */
     public static void registerAll(RegistryManager registryManager) {
+        registryManager.getMutableRegistry(FoundryRegistries.HEAT_UNITS)
+            .register(HeatUnit.QL.getId(), HeatUnit.QL);
         registerEnergyUnits(registryManager);
         registerFluidUnits(registryManager);
         registerTemperatureUnits(registryManager);

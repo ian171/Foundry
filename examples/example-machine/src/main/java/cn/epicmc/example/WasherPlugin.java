@@ -21,7 +21,12 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.configuration.InvalidConfigurationException;
+import java.io.File;
+import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static org.bukkit.Material.*;
 
 public final class WasherPlugin extends JavaPlugin implements Listener {
@@ -40,15 +45,62 @@ public final class WasherPlugin extends JavaPlugin implements Listener {
         public WasherItem() { super(new NamespacedKey("demo", "washer_item"), CRAFTING_TABLE, "洗矿机"); }
     }
 
-    @Override public void onEnable() {
-        var wash = new Recipe(new NamespacedKey("demo", "wash_iron"), WASHER,
+    private final AtomicBoolean reloading = new AtomicBoolean();
+
+    static Recipe readRecipe(File file) throws IOException, InvalidConfigurationException {
+        var config = new YamlConfiguration();
+        config.load(file);
+        if (!config.isInt("nuggets") || config.getInt("nuggets") < 1 || config.getInt("nuggets") > 64)
+            throw new InvalidConfigurationException("nuggets must be an integer from 1 to 64");
+        if (!config.isInt("energy-per-step") || config.getInt("energy-per-step") < 0
+                || config.getInt("energy-per-step") > 4000)
+            throw new InvalidConfigurationException("energy-per-step must be an integer from 0 to 4000");
+        return new Recipe(new NamespacedKey("demo", "wash_iron"), WASHER,
             Map.of(RAW_IRON, 1), FluidStack.of(WATER, 250),
-            Map.of(IRON_NUGGET, 9), FluidStack.EMPTY, 10, 10);
-        FoundryAPI.getRegistryManager().getMutableRegistry(FoundryRegistries.RECIPES).register(wash.id(), wash);
+            Map.of(IRON_NUGGET, config.getInt("nuggets")), FluidStack.EMPTY, config.getInt("energy-per-step"), 10);
+    }
+
+    private void loadRecipe() throws IOException, InvalidConfigurationException {
+        var wash = readRecipe(new File(getDataFolder(), "config.yml"));
+        FoundryAPI.getRegistryManager().reload("demo",
+            update -> update.set(FoundryRegistries.RECIPES, Map.of(wash.id(), wash)));
+    }
+
+    @Override public void onEnable() {
+        saveDefaultConfig();
+        try {
+            loadRecipe();
+        } catch (IOException | InvalidConfigurationException ex) {
+            throw new IllegalStateException("Cannot load washer recipe", ex);
+        }
         getServer().getPluginManager().registerEvents(this, this);
     }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            if (!reloading.compareAndSet(false, true)) {
+                sender.sendMessage("洗矿配方正在重载。");
+                return true;
+            }
+            getServer().getAsyncScheduler().runNow(this, ignored -> {
+                String result;
+                try {
+                    loadRecipe();
+                    result = "洗矿配方已重载，新批次将使用新配置。";
+                } catch (IOException | InvalidConfigurationException | RuntimeException ex) {
+                    getLogger().warning("Keeping the previous recipe: " + ex.getMessage());
+                    result = "重载失败，已保留原配方。请查看服务器日志。";
+                } finally {
+                    reloading.set(false);
+                }
+                String message = result;
+                if (sender instanceof Player player)
+                    player.getScheduler().run(this, task -> player.sendMessage(message), null);
+                else getServer().getGlobalRegionScheduler().execute(this, () -> sender.sendMessage(message));
+            });
+            return true;
+        }
+        if (args.length != 0) return false;
         if (sender instanceof Player player) {
             if (!player.getInventory().addItem(new WasherItem().createItemStack()).isEmpty())
                 player.sendMessage("背包已满，请先腾出一个空位。");

@@ -1,11 +1,13 @@
 package cn.epicmc.foundry.core.registry;
 
 import cn.epicmc.foundry.api.registry.*;
+import org.bukkit.NamespacedKey;
 import org.bukkit.plugin.Plugin;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
+import java.util.function.Consumer;
 
 /**
  * Default implementation of the registry manager.
@@ -14,6 +16,7 @@ import java.util.logging.Logger;
  */
 public class SimpleRegistryManager implements RegistryManager {
 
+    private final RegistryStore store = new RegistryStore();
     private final Plugin plugin;
     private final Logger logger;
     private final Map<RegistryKey<?>, MutableRegistry<?>> registries;
@@ -109,7 +112,7 @@ public class SimpleRegistryManager implements RegistryManager {
                 logRegistryStatistics();
                 break;
             case SHUTDOWN:
-                // Cleanup will be handled separately
+                store.close();
                 break;
         }
 
@@ -127,7 +130,7 @@ public class SimpleRegistryManager implements RegistryManager {
      * @param <T> The type parameter
      * @return The created registry
      */
-    public <T> MutableRegistry<T> createRegistry(
+    public synchronized <T> MutableRegistry<T> createRegistry(
         RegistryKey<T> key,
         boolean supportsDynamic
     ) {
@@ -143,7 +146,7 @@ public class SimpleRegistryManager implements RegistryManager {
             throw new IllegalArgumentException("Registry already exists: " + key);
         }
 
-        SimpleRegistry<T> registry = new SimpleRegistry<>(key, supportsDynamic);
+        SimpleRegistry<T> registry = new SimpleRegistry<>(key, supportsDynamic, store);
         registries.put(key, registry);
 
         logger.info("Created registry: " + key +
@@ -185,5 +188,25 @@ public class SimpleRegistryManager implements RegistryManager {
                        registry.size() + " entries" +
                        (registry.supportsDynamicRegistration() ? " (dynamic)" : ""));
         }
+    }
+
+    /** Internal post-commit hook. Never invoke region or plugin code under the writer lock. */
+    public void onBlocksChanged(Runnable callback) {
+        store.onBlocksChanged(callback);
+    }
+
+    @Override
+    public void reload(String namespace, Consumer<RegistryUpdate> edit) {
+        new NamespacedKey(namespace, "validation");
+        var update = store.begin(namespace);
+        edit.accept(new RegistryUpdate() {
+            @Override
+            public <T> void set(RegistryKey<T> key, Map<NamespacedKey, ? extends T> entries) {
+                if (!getMutableRegistry(key).supportsDynamicRegistration())
+                    throw new IllegalStateException("Not dynamic: " + key);
+                update.set(key, entries);
+            }
+        });
+        update.commit();
     }
 }

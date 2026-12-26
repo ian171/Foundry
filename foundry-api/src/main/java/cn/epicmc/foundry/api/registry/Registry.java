@@ -28,6 +28,10 @@ import java.util.Optional;
  */
 public interface Registry<T> {
 
+    /** Monotonic change token. Append-only third-party registries may use the default. */
+    default long revision() { return size(); }
+
+
     /**
      * Get an object by its unique key.
      * <p>

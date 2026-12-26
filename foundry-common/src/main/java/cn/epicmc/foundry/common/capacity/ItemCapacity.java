@@ -342,9 +342,8 @@ public class ItemCapacity implements NBTSerializable {
         // Save each slot
         for (int i = 0; i < slotCount; i++) {
             ItemStack stack = slots.get(i);
-            if (stack != null && !stack.getType().isAir()) {
-                NBTHelper.saveItemStack(container, "slot_" + i, stack);
-            }
+            // The helper removes the old key for empty slots when reusing the container.
+            NBTHelper.saveItemStack(container, "slot_" + i, stack);
         }
     }
 

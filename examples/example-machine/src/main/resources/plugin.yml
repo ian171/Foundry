@@ -6,7 +6,8 @@ folia-supported: true
 depend: [Foundry]
 commands:
   foundrywasher:
-    description: Give yourself the example ore washer
+    description: Give yourself the example ore washer or reload its recipe
+    usage: /foundrywasher [reload]
     permission: foundry.example.washer
 permissions:
   foundry.example.washer:

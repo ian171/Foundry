@@ -10,7 +10,7 @@ import org.bukkit.NamespacedKey;
  * <p>
  * <b>Registration Rules:</b>
  * <ul>
- *   <li>Each key can only be registered once (no overwriting)</li>
+ *   <li>register is insert-only. Dynamic registries also support explicit replacement and removal.</li>
  *   <li>Registration conflicts throw {@link RegistrationException}</li>
  *   <li>Registration after freeze throws {@link RegistryFrozenException}</li>
  *   <li>Null keys or values are not allowed</li>
@@ -50,6 +50,16 @@ public interface MutableRegistry<T> extends Registry<T> {
      * @return {@code true} if registration is allowed, {@code false} otherwise
      */
     boolean isOpen();
+
+    /** Replace an existing dynamic entry. Fails if the key is absent. */
+    default void replace(NamespacedKey key, T value) {
+        throw new UnsupportedOperationException("Replacement not supported");
+    }
+
+    /** Remove an existing dynamic entry. Does not delete persisted block instances. */
+    default void unregister(NamespacedKey key) {
+        throw new UnsupportedOperationException("Removal not supported");
+    }
 
     /**
      * Freeze this registry, preventing further registration.

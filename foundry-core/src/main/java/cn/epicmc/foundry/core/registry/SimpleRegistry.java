@@ -1,149 +1,66 @@
 package cn.epicmc.foundry.core.registry;
 
 import cn.epicmc.foundry.api.registry.*;
-import cn.epicmc.foundry.api.recipe.Recipe;
 import org.bukkit.NamespacedKey;
-
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Default implementation of a registry.
- * <p>
- * This implementation uses a {@link ConcurrentHashMap} for thread-safe read operations.
- * Write operations (registration) are synchronized to prevent concurrent modification.
- *
- * @param <T> The type of objects stored in this registry
- */
+/** Stable handle to the latest immutable snapshot, including after an addon reload. */
 public class SimpleRegistry<T> implements MutableRegistry<T> {
-
-    private final RegistryKey<T> registryKey;
-    private final Map<NamespacedKey, T> entries;
-    private final Map<T, NamespacedKey> reverseIndex;
-    private final boolean supportsDynamic;
-
+    private final RegistryKey<T> key;
+    private final boolean dynamic;
+    private final RegistryStore store;
     private volatile boolean frozen;
 
-    /**
-     * Create a new simple registry.
-     *
-     * @param registryKey The key identifying this registry
-     * @param supportsDynamic Whether this registry supports dynamic registration
-     */
-    public SimpleRegistry(RegistryKey<T> registryKey, boolean supportsDynamic) {
-        this.registryKey = Objects.requireNonNull(registryKey, "registryKey");
-        this.entries = new ConcurrentHashMap<>();
-        this.reverseIndex = new ConcurrentHashMap<>();
-        this.supportsDynamic = supportsDynamic;
-        this.frozen = false;
+    public SimpleRegistry(RegistryKey<T> key) { this(key, false); }
+
+    public SimpleRegistry(RegistryKey<T> key, boolean dynamic) {
+        this(key, dynamic, new RegistryStore());
     }
 
-    /**
-     * Create a new simple registry that does not support dynamic registration.
-     *
-     * @param registryKey The key identifying this registry
-     */
-    public SimpleRegistry(RegistryKey<T> registryKey) {
-        this(registryKey, false);
+    SimpleRegistry(RegistryKey<T> key, boolean dynamic, RegistryStore store) {
+        this.key = Objects.requireNonNull(key);
+        this.dynamic = dynamic;
+        this.store = store;
     }
 
-    @Override
-    public synchronized void register(NamespacedKey key, T value) {
-        Objects.requireNonNull(key, "key");
-        Objects.requireNonNull(value, "value");
-
-        if (value instanceof Recipe recipe && !key.equals(recipe.id())) {
-            throw new IllegalArgumentException("Recipe key must match its persisted ID " + recipe.id());
-        }
-
-        // Check if frozen
-        if (frozen && !supportsDynamic) {
-            throw new RegistryFrozenException(registryKey, key);
-        }
-
-        // Check for duplicates
-        if (entries.containsKey(key)) {
-            throw new RegistrationException(
-                "Key already registered in " + registryKey + ": " + key,
-                key
-            );
-        }
-
-        // Check if value is already registered
-        if (reverseIndex.containsKey(value)) {
-            NamespacedKey existingKey = reverseIndex.get(value);
-            throw new RegistrationException(
-                "Value already registered under key " + existingKey +
-                " in " + registryKey,
-                key
-            );
-        }
-
-        // Register
-        entries.put(key, value);
-        reverseIndex.put(value, key);
+    public void register(NamespacedKey id, T value) {
+        write(id, Objects.requireNonNull(value), false);
     }
 
-    @Override
-    public Optional<T> get(NamespacedKey key) {
-        Objects.requireNonNull(key, "key");
-        return Optional.ofNullable(entries.get(key));
+    public void replace(NamespacedKey id, T value) {
+        write(id, Objects.requireNonNull(value), true);
     }
 
-    @Override
-    public Collection<T> values() {
-        return Collections.unmodifiableCollection(entries.values());
+    public void unregister(NamespacedKey id) {
+        write(id, null, true);
     }
 
-    @Override
-    public Collection<NamespacedKey> keys() {
-        return Collections.unmodifiableSet(entries.keySet());
+    private void write(NamespacedKey id, T value, boolean existing) {
+        Objects.requireNonNull(id);
+        if (existing && !dynamic) throw new IllegalStateException("Not dynamic: " + key);
+        store.write(key, id, value, existing, () -> {
+            if (frozen && !dynamic) throw new RegistryFrozenException(key, id);
+        });
     }
 
-    @Override
-    public boolean contains(NamespacedKey key) {
-        Objects.requireNonNull(key, "key");
-        return entries.containsKey(key);
+    public Optional<T> get(NamespacedKey id) {
+        return Optional.ofNullable(store.view(key).entries().get(id));
     }
 
-    @Override
+    public Collection<T> values() { return store.view(key).entries().values(); }
+    public Collection<NamespacedKey> keys() { return store.view(key).entries().keySet(); }
+    public boolean contains(NamespacedKey id) { return store.view(key).entries().containsKey(id); }
     public Optional<NamespacedKey> getKey(T value) {
-        Objects.requireNonNull(value, "value");
-        return Optional.ofNullable(reverseIndex.get(value));
+        return Optional.ofNullable(store.view(key).reverse().get(value));
     }
+    public RegistryKey<T> getRegistryKey() { return key; }
+    public int size() { return store.view(key).entries().size(); }
+    public long revision() { return store.view(key).revision(); }
+    public boolean isOpen() { return !store.closed() && (!frozen || dynamic); }
+    public void freeze() { synchronized (store) { frozen = true; } }
+    public boolean supportsDynamicRegistration() { return dynamic; }
 
-    @Override
-    public RegistryKey<T> getRegistryKey() {
-        return registryKey;
-    }
-
-    @Override
-    public int size() {
-        return entries.size();
-    }
-
-    @Override
-    public boolean isOpen() {
-        return !frozen || supportsDynamic;
-    }
-
-    @Override
-    public synchronized void freeze() {
-        this.frozen = true;
-    }
-
-    @Override
-    public boolean supportsDynamicRegistration() {
-        return supportsDynamic;
-    }
-
-    @Override
-    public String toString() {
-        return "SimpleRegistry{" +
-               "key=" + registryKey +
-               ", size=" + size() +
-               ", frozen=" + frozen +
-               ", dynamic=" + supportsDynamic +
-               '}';
+    @Override public String toString() {
+        return "SimpleRegistry{key=" + key + ", size=" + size() + ", revision=" + revision() + "}";
     }
 }

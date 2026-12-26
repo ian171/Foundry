@@ -3,7 +3,7 @@ package cn.epicmc.foundry.core.event;
 import cn.epicmc.foundry.api.annotations.FoundryItem;
 import cn.epicmc.foundry.api.block.BlockDefinition;
 import cn.epicmc.foundry.api.machine.MachineDefinition;
-import cn.epicmc.foundry.machine.ProcessingMachine;
+import cn.epicmc.foundry.machine.ThermalProcessor;
 import cn.epicmc.foundry.api.block.BlockInstance;
 import cn.epicmc.foundry.api.block.PlacementContext;
 import cn.epicmc.foundry.api.item.AbstractItem;
@@ -27,7 +27,10 @@ import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.block.Action;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import cn.epicmc.foundry.api.mechanical.MechanicalPort;
 
 import java.util.Iterator;
 import java.util.Map;
@@ -58,6 +61,15 @@ public class FoundryBlockListener implements Listener {
         this.registryManager = registryManager;
         this.eventDispatcher = eventDispatcher;
         this.logger = logger;
+    }
+
+    /** Sample the final block-use decision after protection and addon listeners. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onCrank(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getHand() != EquipmentSlot.HAND
+                || event.useInteractedBlock() == org.bukkit.event.Event.Result.DENY) return;
+        var block = event.getClickedBlock();
+        if (block != null) blockManager.mechanicalPort(block.getLocation()).ifPresent(MechanicalPort::turn);
     }
 
     private record Placement(BlockDefinition definition, BlockInstance instance) {}
@@ -92,7 +104,13 @@ public class FoundryBlockListener implements Listener {
             }
             BlockInstance instance;
             if (definition instanceof MachineDefinition machine) {
-                instance = new ProcessingMachine(java.util.UUID.randomUUID(), target, at, machine.machineSpec());
+                var uuid = java.util.UUID.randomUUID();
+                var key = target;
+                var runtime = machine.createMachine(uuid, at.clone(),
+                    () -> ThermalProcessor.create(uuid, key, at, machine));
+                if (!uuid.equals(runtime.getUniqueId()) || runtime.interval() < 1)
+                    throw new IllegalArgumentException("Invalid machine identity or interval");
+                instance = runtime;
             } else {
                 var factory = definition.getFactory();
                 instance = factory == null ? new SimpleBlockInstance(target, at)

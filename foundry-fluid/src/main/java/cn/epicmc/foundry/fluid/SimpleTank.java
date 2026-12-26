@@ -25,7 +25,7 @@ public final class SimpleTank implements FluidHandler {
     }
 
     public synchronized long fill(FluidStack resource, boolean simulate) {
-        if (resource.isEmpty() || (!contents.isEmpty() && contents.getType() != resource.getType())) return 0;
+        if (resource.isEmpty() || (!contents.isEmpty() && !contents.sameFluid(resource))) return 0;
         long accepted = Math.min(resource.getAmount(), capacity - contents.getAmount());
         if (!simulate) contents = resource.withAmount(contents.getAmount() + accepted);
         return accepted;
@@ -40,6 +40,6 @@ public final class SimpleTank implements FluidHandler {
     }
 
     public synchronized FluidStack drain(FluidStack resource, boolean simulate) {
-        return contents.getType() == resource.getType() ? drain(resource.getAmount(), simulate) : FluidStack.EMPTY;
+        return contents.sameFluid(resource) ? drain(resource.getAmount(), simulate) : FluidStack.EMPTY;
     }
 }

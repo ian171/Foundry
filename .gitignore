@@ -22,3 +22,5 @@ run
 /.claude/settings.json
 
 /docs/
+
+/.codex/

@@ -1,7 +1,1 @@
-[shell_environment_policy]
-inherit = "core"
 
-[shell_environment_policy.set]
-ANTHROPIC_AUTH_TOKEN = "sk-ZgIFRVPLmg5jm9H13TDPl1QV98LY0EXSZ5YbSHko43mW5nPQ"
-ANTHROPIC_BASE_URL = "https://ai.magicpixel.top"
-API_TIMEOUT_MS = "600000"

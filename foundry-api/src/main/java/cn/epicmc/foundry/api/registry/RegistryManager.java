@@ -1,7 +1,7 @@
 package cn.epicmc.foundry.api.registry;
 
 import java.util.Collection;
-import java.util.Optional;
+import java.util.function.Consumer;
 
 /**
  * Manager for all registries in the Foundry framework.
@@ -24,6 +24,16 @@ import java.util.Optional;
  * @see RegistryKey
  */
 public interface RegistryManager {
+
+    /**
+     * Atomically replace the named addon's slices of the supplied dynamic registries.
+     * Omitted registries are untouched. Throwing from the editor aborts the reload.
+     * Build fresh immutable definitions and do not mutate live entries in the callback.
+     */
+    default void reload(String namespace, Consumer<RegistryUpdate> edit) {
+        throw new UnsupportedOperationException("Batch reload not supported");
+    }
+
 
     /**
      * Get a registry by its key.

@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -17,6 +19,7 @@ import java.util.function.Consumer;
 public abstract class FormWizard {
 
     private final String wizardId;
+    private final AtomicReference<UUID> owner = new AtomicReference<>();
     private final String title;
     private final List<GuiForm> steps = new ArrayList<>();
     private int currentStepIndex = 0;
@@ -56,6 +59,8 @@ public abstract class FormWizard {
      * 打开向导（从第一步开始）
      */
     public void open(Player player) {
+        GuiManager.requireOwner(player);
+        GuiManager.bind(owner, player.getUniqueId());
         if (steps.isEmpty()) buildSteps();
         currentStepIndex = 0;
         openCurrentStep(player);
@@ -65,6 +70,7 @@ public abstract class FormWizard {
         if (currentStepIndex < 0 || currentStepIndex >= steps.size()) return;
 
         GuiForm step = steps.get(currentStepIndex);
+        step.bind(player);
         // 注入导航按钮
         injectNavigationButtons(step, player);
         GuiManager.getInstance().openForm(player, step);
