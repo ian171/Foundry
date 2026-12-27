@@ -6,6 +6,9 @@ import com.google.common.annotations.Beta;
 
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.Optional;
+import java.util.List;
+import java.util.UUID;
+import cn.epicmc.foundry.api.block.BlockIdentity;
 import java.util.function.Function;
 import org.bukkit.Location;
 import org.bukkit.Bukkit;
@@ -27,7 +30,7 @@ import cn.epicmc.foundry.api.network.FluidNetwork;
  *   <li>Capability System - Capability queries</li>
  * </ul>
  * <p>
- * <b>Thread Safety:</b> All methods in this class are thread-safe.
+ * <b>Thread Safety:</b> Observe the region requirements of each world query.
  * The initialization uses atomic operations to prevent race conditions.
  * <p>
  * <b>Usage Example:</b>
@@ -73,12 +76,35 @@ public final class FoundryAPI {
         lookup = provider;
     }
 
-    /** Query a loaded machine on the location's owning region thread. */
+    @FunctionalInterface
+    public interface ChunkBlockLookup {
+        List<BlockIdentity> get(UUID world, int chunkX, int chunkZ);
+    }
+
+    private static volatile ChunkBlockLookup chunkLookup = (world, x, z) -> List.of();
+
+    /** Internal runtime binding. */
+    public static void bindChunkBlockLookup(ChunkBlockLookup provider) {
+        chunkLookup = java.util.Objects.requireNonNull(provider);
+    }
+
+    /** On the owning region, read both IDs from one lookup without loading terrain. */
+    public static Optional<BlockIdentity> getBlockIdentity(Location at) {
+        return lookup.apply(at).map(block -> new BlockIdentity(at.getWorld().getUID(),
+            at.getBlockX(), at.getBlockY(), at.getBlockZ(), block.getUniqueId(), block.getDefinitionId()));
+    }
+
+    /** On the owning region, snapshot the live chunk index. No disk access or chunk loads. */
+    public static List<BlockIdentity> getLoadedBlocks(UUID world, int chunkX, int chunkZ) {
+        return List.copyOf(chunkLookup.get(world, chunkX, chunkZ));
+    }
+
     /** Resolve the placed instance on its region, including passive pipes and pumps. */
     public static Optional<java.util.UUID> getBlockId(Location at) {
         return lookup.apply(at).map(BlockInstance::getUniqueId);
     }
 
+    /** Query a loaded machine on the location's owning region thread. */
     public static Optional<Machine> getMachine(Location at) {
         return lookup.apply(at).filter(Machine.class::isInstance).map(Machine.class::cast);
     }
@@ -196,6 +222,7 @@ public final class FoundryAPI {
     public static void shutdown() {
         mechanical = at -> Optional.empty();
         lookup = at -> Optional.empty();
+        chunkLookup = (world, x, z) -> List.of();
         network = null;
         registryManager.set(null);
     }

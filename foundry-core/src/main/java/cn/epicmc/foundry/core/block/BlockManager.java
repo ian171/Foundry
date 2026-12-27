@@ -2,6 +2,7 @@ package cn.epicmc.foundry.core.block;
 
 import cn.epicmc.foundry.api.block.BlockDefinition;
 import cn.epicmc.foundry.api.block.BlockInstance;
+import cn.epicmc.foundry.api.block.BlockIdentity;
 import cn.epicmc.foundry.api.machine.MachineDefinition;
 import cn.epicmc.foundry.api.network.FluidNetwork;
 import cn.epicmc.foundry.api.network.PipeDefinition;
@@ -166,6 +167,18 @@ public class BlockManager {
 
     public synchronized Optional<BlockInstance> getBlock(UUID uuid) {
         return Optional.ofNullable(instances.get(uuid));
+    }
+
+    public List<BlockIdentity> getLoadedBlocks(UUID world, int chunkX, int chunkZ) {
+        Map<Position, BlockInstance> snapshot;
+        synchronized (this) {
+            snapshot = Map.copyOf(chunks.getOrDefault(new ChunkKey(world, chunkX, chunkZ), Map.of()));
+        }
+        // Do not invoke addon getters under the manager lock.
+        var result = new ArrayList<BlockIdentity>(snapshot.size());
+        snapshot.forEach((p, block) -> result.add(new BlockIdentity(world, p.x(), p.y(), p.z(),
+            block.getUniqueId(), block.getDefinitionId())));
+        return List.copyOf(result);
     }
 
     public synchronized Collection<BlockInstance> getAllBlocks() {
